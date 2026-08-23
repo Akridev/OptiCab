@@ -273,6 +273,86 @@ function calculateFare(providerKey, distanceKm, rideDurationMinutes, sgHour, sup
   };
 }
 
+// get closest area to pickup
+function getHaversineDistance(lat1, lon1, lat2, lon2) {
+    const R = 6371; // Earth's radius in kilometers
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = 
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * 
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return R * c; 
+}
+
+async function getSGAreaName(myLat, myLng) {
+    try {
+        const response = await fetch('https://data.gov.sg');
+        if (!response.ok) throw new Error('API request failed');
+        
+        const payload = await response.json();
+        
+        // Target the area_metadata array for local towns (ignore region_metadata)
+        const townsMetadata = payload.data.area_metadata;
+        
+        let closestAreaName = "";
+        let shortestDistance = Infinity;
+
+        // Loop through all official town coordinates
+        townsMetadata.forEach(town => {
+            const { latitude, longitude } = town.label_location;
+            const distance = getHaversineDistance(myLat, myLng, latitude, longitude);
+
+            // Keep tracking the minimum distance
+            if (distance < shortestDistance) {
+                shortestDistance = distance;
+                closestAreaName = town.name;
+            }
+        });
+
+        return closestAreaName; // Returns official name (e.g., "Bukit Batok", "Yishun")
+
+    } catch (error) {
+        console.error("Error mapping coordinates:", error);
+        return null;
+    }
+}
+
+async function getCurrentWeather() {
+  const response = await fetch('https://api.data.gov.sg/v1/environment/2-hour-weather-forecast');
+  const data = await response.json();
+  if (data.items && data.items.length > 0) {
+    return data.items[0].forecasts || []; // Array of { area, forecast }
+  }
+  return [];
+}
+
+function getIsRaining(forecasts, pickupName) {
+  // Check if any forecast area matches or contains the dropoff name, and has rain
+  const rainKeywords = /rain|shower|thunder|storm/i;
+  const dropoffLower = (typeof dropoffName === 'string' ? dropoffName : '').toLowerCase();
+
+  for (const f of forecasts) {
+    const areaLower = f.area.toLowerCase();
+    // Check if the area name overlaps with the dropoff (fuzzy match)
+    const isNearby = dropoffLower.includes(areaLower) || areaLower.includes(dropoffLower) ||
+      dropoffLower.split(' ').some(word => word.length > 3 && areaLower.includes(word));
+
+    if (isNearby && rainKeywords.test(f.forecast)) {
+      return true;
+    }
+  }
+
+  // Also check if it's raining across most of Singapore (widespread rain)
+  const rainyAreas = forecasts.filter(f => rainKeywords.test(f.forecast));
+  if (rainyAreas.length >= forecasts.length * 0.5) {
+    return true; // More than half of Singapore has rain
+  }
+
+  return false;
+}
+
 // ─────────────────────────────────────────────
 // Handler
 // ─────────────────────────────────────────────
@@ -318,8 +398,12 @@ export default async function handler(req, res) {
     }
 
     // Fire rain check now that we have pickup coords — runs in parallel with taxiPromise resolution
+    const areaPromise = getCurrentWeather().catch(() => []);
+    const weatherPromise = getCurrentWeather().catch(() => []);
+    const [areaName, weatherForecasts] = await Promise.all([areaPromise, weatherPromise]);
+
     const rainPromise = pickupCoords
-      ? getIsRaining(pickupCoords.lat, pickupCoords.lng).catch(() => false)
+      ? getIsRaining(weatherForecasts, areaName).catch(() => false)
       : Promise.resolve(false);
 
     // Fallback: use LLM-provided distance if OneMap failed
