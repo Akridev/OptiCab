@@ -331,13 +331,13 @@ async function getCurrentWeather() {
 async function getIsRaining(forecasts, pickupName) {
   // Check if any forecast area matches or contains the dropoff name, and has rain
   const rainKeywords = /rain|shower|thunder|storm/i;
-  const dropoffLower = (typeof dropoffName === 'string' ? dropoffName : '').toLowerCase();
+  const pickupLower = (typeof pickupName === 'string' ? pickupName : '').toLowerCase();
 
   for (const f of forecasts) {
     const areaLower = f.area.toLowerCase();
     // Check if the area name overlaps with the dropoff (fuzzy match)
-    const isNearby = dropoffLower.includes(areaLower) || areaLower.includes(dropoffLower) ||
-      dropoffLower.split(' ').some(word => word.length > 3 && areaLower.includes(word));
+    const isNearby = pickupLower.includes(areaLower) || areaLower.includes(pickupLower) ||
+      pickupLower.split(' ').some(word => word.length > 3 && areaLower.includes(word));
 
     if (isNearby && rainKeywords.test(f.forecast)) {
       return true;
