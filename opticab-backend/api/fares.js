@@ -2,59 +2,90 @@
 // Multi-Provider Fare Matrix Engine (Vercel Serverless Function)
 // Uses OneMap Singapore for real road distance & driving time
 
-// ─── Rate Cards (updated August 2026) ───────────────────────────────────────
-// Sources:
-//   Grab: base fare raised to $3.50 (Jun 2025, CNA), platform fee $1.20 (Jan 2026, CNA)
-//   TADA: platform fee $1.05–$1.25 (Jan 2025, ST); zero-commission model keeps per-km low
-//   Gojek: platform fee raised ~$0.40 (Jan 2025, CNA); per-km competitive with TADA
-//   Ryde: platform fee $1.25 trips ≤$18, $1.47 trips >$18 (Feb 2025, ST)
-//   CDG: platform fee $1.00–$1.30 (Jan 2026, ST); min fare $6 (cdgtaxi.com.sg)
-//   All perKm/perMin derived from LTA-regulated metered base + PHV market delta
-const FARE_CONFIG = {
+// ─── Surge Profiles ──────────────────────────────────────────────────────────
+// Time slots (Singapore time):
+//   peakMorning : 07:00 – 09:00  (all days)
+//   peakEvening : 17:00 – 20:00  (all days)
+//   offPeak     : everything else
+//
+// Rain multiplier applied on top when supplyFactor < 0.5 (proxy for rain —
+// taxi supply drops sharply when it rains in Singapore).
+// TADA and Ryde caps at 1.0 — no surge regardless of time, supply, or rain.
+const SURGE_PROFILES = {
   grab: {
-    baseFare: 3.50,       // Raised from $2.50 to $3.50 in Jun 2025
-    perKmRate: 1.15,      // JustGrab PHV rate (LTA-anchored, slightly above metered)
-    perMinRate: 0.28,     // ~$0.22/45s metered equivalent converted to per-minute
-    bookingFee: 1.20,     // Platform fee raised to $1.20 in Jan 2026
-    minFare: 7.00,        // Effective minimum after Jun 2025 base fare increase
-    baseEta: 3,
-    surgeCapMultiplier: 2.5,
-  },
-  tada: {
-    baseFare: 3.20,       // Zero-commission model keeps base lower than Grab
-    perKmRate: 1.00,      // Typically 5–10% cheaper than Grab per km
-    perMinRate: 0.25,
-    bookingFee: 1.15,     // Mid-range of $1.05–$1.25 platform fee (Jan 2025)
-    minFare: 6.50,
-    baseEta: 5,
-    surgeCapMultiplier: 1.8,
+    peakMorning: 1.8,
+    peakEvening: 2.2,
+    offPeak:     1.0,
+    cap:         3.0,
   },
   gojek: {
-    baseFare: 3.30,
-    perKmRate: 1.05,
-    perMinRate: 0.26,
-    bookingFee: 1.20,     // Raised ~$0.40 from Jan 2025; mid-range estimate
-    minFare: 6.80,
-    baseEta: 4,
-    surgeCapMultiplier: 2.2,
+    peakMorning: 1.5,
+    peakEvening: 1.8,
+    offPeak:     1.0,
+    cap:         2.0,
+  },
+  tada: {
+    peakMorning: 1.0,
+    peakEvening: 1.0,
+    offPeak:     1.0,
+    cap:         1.0,
   },
   ryde: {
-    baseFare: 3.00,       // Budget-oriented, lowest base in market
-    perKmRate: 0.95,
-    perMinRate: 0.24,
-    bookingFee: 1.25,     // $1.25 for trips ≤$18 (Feb 2025, ST)
-    minFare: 6.00,
-    baseEta: 6,
-    surgeCapMultiplier: 1.6,
+    peakMorning: 1.0,
+    peakEvening: 1.0,
+    offPeak:     1.0,
+    cap:         1.0,
   },
   cdg: {
-    baseFare: 3.90,       // CDG metered flag-fall (standard taxi, LTA 2025)
-    perKmRate: 1.25,      // Metered: $0.22/400m ≈ $0.55/km; PHV ComfortRIDE premium
-    perMinRate: 0.30,     // $0.22/45s waiting ≈ $0.29/min
-    bookingFee: 1.15,     // Mid-range of $1.00–$1.30 platform fee (Jan 2026)
-    minFare: 6.00,        // CDG Zig FAQ: minimum fare S$6
-    baseEta: 3,
-    surgeCapMultiplier: 1.5,
+    peakMorning: 1.25,
+    peakEvening: 1.25,
+    offPeak:     1.0,
+    cap:         1.5,
+  },
+};
+// ─── Rate Cards ───────────────────────────────────────────────────────────────
+// Source: premiertaxi.com.sg/fare-guides/ride-hailing-app-features (early 2025)
+// Surge logic is in SURGE_PROFILES above — surgeCapMultiplier removed.
+const FARE_CONFIG = {
+  grab: {
+    baseFare:   3.50,       // GrabCar standard (premiertaxi.com.sg)
+    perKmRate:  0.85,       // $0.70–$1.00/km midpoint
+    perMinRate: 0.30,       // $0.25–$0.35/min midpoint
+    bookingFee: 1.00,       // $0.70–$1.30 midpoint
+    minFare:    5.80,       // Effective minimum (Nov 2024 ST)
+    baseEta:    3,
+  },
+  tada: {
+    baseFare:   3.00,       // premiertaxi.com.sg
+    perKmRate:  0.50,       // premiertaxi.com.sg
+    perMinRate: 0.15,       // premiertaxi.com.sg
+    bookingFee: 0.50,       // Driver-side platform fee reflected in fare
+    minFare:    6.00,
+    baseEta:    5,
+  },
+  gojek: {
+    baseFare:   3.50,       // premiertaxi.com.sg
+    perKmRate:  0.60,       // premiertaxi.com.sg
+    perMinRate: 0.16,       // premiertaxi.com.sg
+    bookingFee: 1.45,       // premiertaxi.com.sg
+    minFare:    8.50,
+    baseEta:    4,
+  },
+  ryde: {
+    baseFare:   3.00,       // Zig standard (premiertaxi.com.sg)
+    perKmRate:  0.60,       // Zig standard (premiertaxi.com.sg)
+    perMinRate: 0.20,       // Zig standard (premiertaxi.com.sg)
+    bookingFee: 1.35,       // premiertaxi.com.sg
+    minFare:    9.00,
+    baseEta:    6,
+  },
+  cdg: {
+    baseFare:   3.90,       // LTA metered flag-fall (standard taxi, 2025)
+    perKmRate:  0.70,       // premiertaxi.com.sg
+    perMinRate: 0.22,       // premiertaxi.com.sg
+    bookingFee: 1.15,       // Mid-range $1.00–$1.30 (Jan 2026, ST)
+    minFare:    7.50,
+    baseEta:    3,
   },
 };
 
@@ -168,50 +199,58 @@ function parseCoordinates(locationString) {
   return null;
 }
 
-function getSurgeMultiplier(providerKey, sgHour, supplyFactor = 1.0) {
-  const config = FARE_CONFIG[providerKey];
-  let rawSurge = 1.0;
+function getSurgeMultiplier(providerKey, sgHour, supplyFactor = 1.0, isRaining = false) {
+  const profile = SURGE_PROFILES[providerKey];
 
-  if (sgHour >= 7 && sgHour < 9) rawSurge = 1.6;
-  else if (sgHour >= 17 && sgHour < 20) rawSurge = 1.9;
-  else if (sgHour >= 23 || sgHour < 1) rawSurge = 1.4;
-  else rawSurge = 1.0;
+  // ── Step 1: Base surge from time slot ─────────────────────────────────────
+  let rawSurge;
+  if (sgHour >= 7 && sgHour < 9)        rawSurge = profile.peakMorning;
+  else if (sgHour >= 17 && sgHour < 20) rawSurge = profile.peakEvening;
+  else                                   rawSurge = profile.offPeak;
 
-  // Adjust surge based on real taxi supply data:
-  // High supply (factor > 1.0) = reduce surge (drivers available, less pressure)
-  // Low supply (factor < 1.0) = keep or slightly increase surge
+  // ── Step 2: Supply factor scales surge ────────────────────────────────────
+  //   >= 1.2  oversupply → cut surge effect by 60%
+  //   >= 0.8  normal     → cut surge effect by 30%
+  //   <  0.8  low supply → keep raw surge as-is
   if (supplyFactor >= 1.2) {
-    // Oversupply: significantly reduce surge (plenty of drivers around)
-    rawSurge = 1.0 + (rawSurge - 1.0) * 0.4; // Cut surge effect by 60%
+    rawSurge = 1.0 + (rawSurge - 1.0) * 0.4;
   } else if (supplyFactor >= 0.8) {
-    // Normal supply: moderate reduction
-    rawSurge = 1.0 + (rawSurge - 1.0) * 0.7; // Cut surge effect by 30%
+    rawSurge = 1.0 + (rawSurge - 1.0) * 0.7;
   }
-  // Low supply (< 0.8): keep raw surge as-is (time-based estimate is appropriate)
 
-  return Math.min(rawSurge, config.surgeCapMultiplier);
+  // ── Step 3: Rain multiplier ────────────────────────────────────────────────
+  // Heavy rain near pickup = 1.25x on top of current surge.
+  // cap still enforced below, so TADA/Ryde (cap=1.0) are unaffected.
+  if (isRaining) {
+    rawSurge = rawSurge * 1.25;
+  }
+
+  // ── Step 4: Hard cap per provider ─────────────────────────────────────────
+  return parseFloat(Math.min(rawSurge, profile.cap).toFixed(3));
 }
 
-function computeEta(providerKey, surgeMultiplier, supplyFactor = 1.0) {
+function computeEta(providerKey, surgeMultiplier, supplyFactor = 1.0, isRaining = false) {
   const config = FARE_CONFIG[providerKey];
   const surgeEtaDiscount = surgeMultiplier > 1.3 ? -1 : 0;
   const fleetNoise = Math.floor(Math.random() * 3) - 1;
 
-  // Supply-based ETA adjustment:
-  // High supply = faster pickup, low supply = slower pickup
+  // Supply-based ETA adjustment
   let supplyEtaAdjust = 0;
-  if (supplyFactor >= 1.5) supplyEtaAdjust = -2;      // Lots of drivers nearby
-  else if (supplyFactor >= 1.0) supplyEtaAdjust = -1;  // Healthy supply
-  else if (supplyFactor < 0.5) supplyEtaAdjust = 2;    // Very few drivers
-  else if (supplyFactor < 0.8) supplyEtaAdjust = 1;    // Below average
+  if (supplyFactor >= 1.5)      supplyEtaAdjust = -2;
+  else if (supplyFactor >= 1.0) supplyEtaAdjust = -1;
+  else if (supplyFactor < 0.5)  supplyEtaAdjust = +3;
+  else if (supplyFactor < 0.8)  supplyEtaAdjust = +1;
 
-  const totalEta = config.baseEta + surgeEtaDiscount + fleetNoise + supplyEtaAdjust;
-  return Math.max(2, Math.min(10, totalEta));
+  // Rain adds wait time — fewer drivers, more demand
+  const rainEtaAdjust = isRaining ? 3 : 0;
+
+  const totalEta = config.baseEta + surgeEtaDiscount + fleetNoise + supplyEtaAdjust + rainEtaAdjust;
+  return Math.max(2, Math.min(20, totalEta));
 }
 
-function calculateFare(providerKey, distanceKm, rideDurationMinutes, sgHour, supplyFactor = 1.0) {
+function calculateFare(providerKey, distanceKm, rideDurationMinutes, sgHour, supplyFactor = 1.0, isRaining = false) {
   const config = FARE_CONFIG[providerKey];
-  const surge = getSurgeMultiplier(providerKey, sgHour, supplyFactor);
+  const surge = getSurgeMultiplier(providerKey, sgHour, supplyFactor, isRaining);
   const chargeableKm = Math.max(0, distanceKm - 1.0);
   const distanceCharge = chargeableKm * config.perKmRate;
   const timeCharge = rideDurationMinutes * config.perMinRate;
@@ -220,9 +259,10 @@ function calculateFare(providerKey, distanceKm, rideDurationMinutes, sgHour, sup
 
   return {
     estimatedFare: parseFloat(finalFare.toFixed(2)),
-    baseEtaMinutes: computeEta(providerKey, surge, supplyFactor),
+    baseEtaMinutes: computeEta(providerKey, surge, supplyFactor, isRaining),
     rideDurationMinutes,
     surgeMultiplier: surge,
+    isRaining,
     breakdown: {
       baseFare: config.baseFare,
       distanceCharge: parseFloat(distanceCharge.toFixed(2)),
@@ -248,18 +288,16 @@ export default async function handler(req, res) {
     let rideDurationMinutes;
     let pickupCoords = null;
 
-    // Fetch taxi availability in parallel with OneMap routing
+    // Fetch taxi availability immediately — runs in parallel with OneMap routing
     const taxiPromise = getTaxiAvailability().catch(() => ({ coordinates: [], totalCount: 0, timestamp: null }));
 
-    // Try OneMap for real road distance
+    // Try OneMap for real road distance + resolve pickup coords first
     try {
       const token = await getOneMapToken();
 
-      // Resolve coordinates
       pickupCoords = parseCoordinates(pickupLocation);
       let dropoffCoords = parseCoordinates(dropoffLocation);
 
-      // Geocode place names if needed
       if (!pickupCoords && pickupLocation) {
         pickupCoords = await geocodeLocation(pickupLocation, token);
       }
@@ -268,7 +306,6 @@ export default async function handler(req, res) {
         dropoffCoords = await geocodeLocation(dropoffStr, token);
       }
 
-      // Get driving route from OneMap
       if (pickupCoords && dropoffCoords) {
         const route = await getOneMapRoute(pickupCoords.lat, pickupCoords.lng, dropoffCoords.lat, dropoffCoords.lng, token);
         if (route) {
@@ -280,12 +317,17 @@ export default async function handler(req, res) {
       console.warn('OneMap fallback — using LLM estimate:', oneMapError.message);
     }
 
+    // Fire rain check now that we have pickup coords — runs in parallel with taxiPromise resolution
+    const rainPromise = pickupCoords
+      ? getIsRaining(pickupCoords.lat, pickupCoords.lng).catch(() => false)
+      : Promise.resolve(false);
+
     // Fallback: use LLM-provided distance if OneMap failed
     if (!distanceKm) {
       distanceKm = distanceKmOverride && typeof distanceKmOverride === 'number' ? distanceKmOverride : 8.5;
     }
     if (!rideDurationMinutes) {
-      rideDurationMinutes = Math.max(3, Math.round((distanceKm / 30) * 60)); // estimate at 30 km/h
+      rideDurationMinutes = Math.max(3, Math.round((distanceKm / 30) * 60));
     }
 
     distanceKm = Math.max(0.5, Math.min(50, distanceKm));
@@ -293,9 +335,10 @@ export default async function handler(req, res) {
 
     const sgHour = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Singapore' })).getHours();
 
-    // Resolve taxi supply data
-    const taxiData = await taxiPromise;
-    let supplyFactor = 1.0; // Default: neutral (no data)
+    // Resolve taxi supply + rain in parallel
+    const [taxiData, isRaining] = await Promise.all([taxiPromise, rainPromise]);
+
+    let supplyFactor = 1.0;
     let nearbyTaxis = null;
 
     if (pickupCoords && taxiData.coordinates.length > 0) {
@@ -303,7 +346,6 @@ export default async function handler(req, res) {
       supplyFactor = computeSupplyFactor(nearbyTaxis);
     }
 
-    // Large vehicle multiplier (6/7-seater MPV pricing is ~1.5x standard sedan)
     const vehicleMultiplier = needsLargeVehicle ? 1.5 : 1.0;
 
     const applyVehicleMultiplier = (fareResult) => ({
@@ -315,6 +357,7 @@ export default async function handler(req, res) {
       distanceKm: parseFloat(distanceKm.toFixed(2)),
       rideDurationMinutes,
       sgHour,
+      isRaining,
       source: distanceKm !== distanceKmOverride ? 'onemap' : 'llm-estimate',
       supplyData: {
         nearbyTaxis,
@@ -322,11 +365,11 @@ export default async function handler(req, res) {
         supplyFactor: parseFloat(supplyFactor.toFixed(2)),
         timestamp: taxiData.timestamp,
       },
-      grab: applyVehicleMultiplier(calculateFare('grab', distanceKm, rideDurationMinutes, sgHour, supplyFactor)),
-      tada: applyVehicleMultiplier(calculateFare('tada', distanceKm, rideDurationMinutes, sgHour, supplyFactor)),
-      gojek: applyVehicleMultiplier(calculateFare('gojek', distanceKm, rideDurationMinutes, sgHour, supplyFactor)),
-      ryde: applyVehicleMultiplier(calculateFare('ryde', distanceKm, rideDurationMinutes, sgHour, supplyFactor)),
-      cdg: applyVehicleMultiplier(calculateFare('cdg', distanceKm, rideDurationMinutes, sgHour, supplyFactor)),
+      grab:  applyVehicleMultiplier(calculateFare('grab',  distanceKm, rideDurationMinutes, sgHour, supplyFactor, isRaining)),
+      tada:  applyVehicleMultiplier(calculateFare('tada',  distanceKm, rideDurationMinutes, sgHour, supplyFactor, isRaining)),
+      gojek: applyVehicleMultiplier(calculateFare('gojek', distanceKm, rideDurationMinutes, sgHour, supplyFactor, isRaining)),
+      ryde:  applyVehicleMultiplier(calculateFare('ryde',  distanceKm, rideDurationMinutes, sgHour, supplyFactor, isRaining)),
+      cdg:   applyVehicleMultiplier(calculateFare('cdg',   distanceKm, rideDurationMinutes, sgHour, supplyFactor, isRaining)),
     };
 
     return res.status(200).json(responsePayload);
