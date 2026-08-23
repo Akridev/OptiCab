@@ -328,7 +328,7 @@ async function getCurrentWeather() {
   return [];
 }
 
-function getIsRaining(forecasts, pickupName) {
+async function getIsRaining(forecasts, pickupName) {
   // Check if any forecast area matches or contains the dropoff name, and has rain
   const rainKeywords = /rain|shower|thunder|storm/i;
   const dropoffLower = (typeof dropoffName === 'string' ? dropoffName : '').toLowerCase();
