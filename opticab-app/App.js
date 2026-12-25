@@ -364,11 +364,36 @@ export default function App() {
 
   // ─── Deep Linking ───
   const APPS = {
-    grab:         { scheme: 'grab://',   iosStore: 'https://apps.apple.com/sg/app/grab-superapp/id647268330',        androidStore: 'https://play.google.com/store/apps/details?id=com.grabtaxi.passenger' },
-    tada:         { scheme: 'tada://',   iosStore: 'https://apps.apple.com/sg/app/tada-ride-hailing/id1412329684',   androidStore: 'https://play.google.com/store/apps/details?id=io.mvlchain.tada' },
-    gojek:        { scheme: 'gojek://',  iosStore: 'https://apps.apple.com/sg/app/gojek/id944875099',               androidStore: 'https://play.google.com/store/apps/details?id=com.gojek.app' },
-    ryde:         { scheme: 'ryde://',   iosStore: 'https://apps.apple.com/sg/app/ryde-ride-hailing-more/id979806982', androidStore: 'https://play.google.com/store/apps/details?id=com.rydesharing.ryde' },
-    comfortdelgro:{ scheme: 'cdgzig://', iosStore: 'https://apps.apple.com/sg/app/cdg-zig-taxis-cars/id954951647',   androidStore: 'https://play.google.com/store/apps/details?id=com.codigo.comfort' },
+    grab:         {
+      scheme:       'grab://',
+      iosStore:     'https://apps.apple.com/sg/app/grab-superapp/id647268330',
+      androidStore: 'https://play.google.com/store/apps/details?id=com.grabtaxi.passenger',
+      webUrl:       'https://www.grab.com/sg/transport/',
+    },
+    tada:         {
+      scheme:       'tada://',
+      iosStore:     'https://apps.apple.com/sg/app/tada-ride-hailing/id1412329684',
+      androidStore: 'https://play.google.com/store/apps/details?id=io.mvlchain.tada',
+      webUrl:       'https://tada.global/',
+    },
+    gojek:        {
+      scheme:       'gojek://',
+      iosStore:     'https://apps.apple.com/sg/app/gojek/id944875099',
+      androidStore: 'https://play.google.com/store/apps/details?id=com.gojek.app',
+      webUrl:       'https://www.gojek.com/en-sg/',
+    },
+    ryde:         {
+      scheme:       'ryde://',
+      iosStore:     'https://apps.apple.com/sg/app/ryde-ride-hailing-more/id979806982',
+      androidStore: 'https://play.google.com/store/apps/details?id=com.rydesharing.ryde',
+      webUrl:       'https://rydesharing.com/',
+    },
+    comfortdelgro:{
+      scheme:       'cdgzig://',
+      iosStore:     'https://apps.apple.com/sg/app/cdg-zig-taxis-cars/id954951647',
+      androidStore: 'https://play.google.com/store/apps/details?id=com.codigo.comfort',
+      webUrl:       'https://www.cdgzig.com/',
+    },
   };
 
   const launchDeepLink = async (provider, dropoffName) => {
@@ -387,6 +412,17 @@ export default function App() {
     const app = APPS[key];
     if (!app) return;
 
+    // On web — copy destination and open the provider's website
+    if (Platform.OS === 'web') {
+      try { await navigator.clipboard.writeText(destination); } catch {}
+      showAlert(`Opening ${provider}`, `📋 Destination copied!\n\n"${destination}"\n\nBook your ride on the ${provider} website.`, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Open Website', onPress: () => window.open(app.webUrl, '_blank') },
+      ]);
+      return;
+    }
+
+    // On native — copy destination and open the app
     Clipboard.setStringAsync(destination);
 
     showAlert(`Opening ${provider}`, `📋 Destination copied!\n\n"${destination}"\n\nPaste it in the "To" field after the app opens.`, [
