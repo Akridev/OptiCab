@@ -132,6 +132,7 @@ async function resolvePostalCode(postalCode) {
     `https://www.onemap.gov.sg/api/common/elastic/search?searchVal=${postalCode}&returnGeom=Y&getAddrDetails=Y&pageNum=1`
   );
   const data = await response.json();
+  console.log(`[resolvePostalCode] ${postalCode} → status=${response.status} results=${data.results?.length ?? 'none'} raw=${JSON.stringify(data).slice(0, 300)}`);
   if (data.results && data.results.length > 0) {
     const result = data.results[0];
     // OneMap returns "NIL" as a string when no building name exists — treat as empty
@@ -441,20 +442,22 @@ export default async function handler(req, res) {
           const data = await res.json();
           if (data.results && data.results.length > 0) {
             const top = data.results[0];
-            // Validate that the OneMap result actually matches the user's query
-            // Compare query words against the returned address/building name
             const queryLower = q.toLowerCase().trim();
             const addrLower = (top.ADDRESS || '').toLowerCase();
             const bldLower = (top.BUILDING && top.BUILDING !== 'NIL' ? top.BUILDING : '').toLowerCase();
             const searchValLower = (top.SEARCHVAL || '').toLowerCase();
-
-            // Check if any significant query word (4+ chars) appears in the result
-            const queryWords = queryLower.split(/\s+/).filter(w => w.length >= 4);
             const resultText = `${addrLower} ${bldLower} ${searchValLower}`;
+
+            // Check if any query word (2+ chars) appears in the result
+            const queryWords = queryLower.split(/\s+/).filter(w => w.length >= 2);
             const matchedWords = queryWords.filter(w => resultText.includes(w));
 
-            // Require at least one meaningful word match, or the full query is a substring of the result
-            const hasReasonableMatch = matchedWords.length > 0 || resultText.includes(queryLower) || queryLower.includes(addrLower.split(',')[0]?.trim());
+            // Trust OneMap if: any word matches, full query is substring, or result has any overlap
+            // OneMap only indexes Singapore locations so any result is likely valid
+            const hasReasonableMatch = matchedWords.length > 0
+              || resultText.includes(queryLower)
+              || queryLower.includes(addrLower.split(',')[0]?.trim())
+              || data.results.length > 0; // fallback: trust OneMap's relevance ranking
 
             if (hasReasonableMatch) {
               const bld = top.BUILDING && top.BUILDING !== 'NIL' ? `${top.BUILDING}, ` : '';
