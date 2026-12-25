@@ -364,32 +364,39 @@ export default function App() {
 
   // ─── Deep Linking ───
   const APPS = {
-    grab:         {
-      scheme:       'grab://',
+    grab: {
+      // Grab supports pre-filled pickup + dropoff coordinates
+      scheme:       (pickup, dropoff, pickupAddr, dropoffAddr) =>
+        `grab://open?screenType=BOOKING` +
+        (pickup ? `&pickUpLatitude=${pickup.lat}&pickUpLongitude=${pickup.lng}` : '') +
+        (pickupAddr ? `&pickUpAddress=${encodeURIComponent(pickupAddr)}` : '') +
+        (dropoff ? `&dropOffLatitude=${dropoff.lat}&dropOffLongitude=${dropoff.lng}` : '') +
+        (dropoffAddr ? `&dropOffAddress=${encodeURIComponent(dropoffAddr)}` : ''),
       iosStore:     'https://apps.apple.com/sg/app/grab-superapp/id647268330',
       androidStore: 'https://play.google.com/store/apps/details?id=com.grabtaxi.passenger',
       webUrl:       'https://www.grab.com/sg/transport/',
     },
-    tada:         {
-      scheme:       'tada://',
+    tada: {
+      scheme:       () => 'tada://',
       iosStore:     'https://apps.apple.com/sg/app/tada-ride-hailing/id1412329684',
       androidStore: 'https://play.google.com/store/apps/details?id=io.mvlchain.tada',
       webUrl:       'https://tada.global/',
     },
-    gojek:        {
-      scheme:       'gojek://',
+    gojek: {
+      scheme:       () => 'gojek://home',
       iosStore:     'https://apps.apple.com/sg/app/gojek/id944875099',
       androidStore: 'https://play.google.com/store/apps/details?id=com.gojek.app',
       webUrl:       'https://www.gojek.com/en-sg/',
     },
-    ryde:         {
-      scheme:       'ryde://',
+    ryde: {
+      scheme:       () => 'ryde://',
       iosStore:     'https://apps.apple.com/sg/app/ryde-ride-hailing-more/id979806982',
       androidStore: 'https://play.google.com/store/apps/details?id=com.rydesharing.ryde',
       webUrl:       'https://rydesharing.com/',
     },
-    comfortdelgro:{
-      scheme:       'cdgzig://',
+    comfortdelgro: {
+      // CDG uses a universal link — works on web and mobile, opens app if installed
+      scheme:       () => 'https://comfortdelgro.onelink.me/1fTR/cdgzig',
       iosStore:     'https://apps.apple.com/sg/app/cdg-zig-taxis-cars/id954951647',
       androidStore: 'https://play.google.com/store/apps/details?id=com.codigo.comfort',
       webUrl:       'https://www.cdgzig.com/',
@@ -412,12 +419,32 @@ export default function App() {
     const app = APPS[key];
     if (!app) return;
 
-    // On web — copy destination and open the provider's website
+    // Build the scheme URL — Grab gets coords pre-filled, others just open the app
+    const schemeUrl = key === 'grab'
+      ? app.scheme(
+          resolvedCoords,
+          null, // dropoff coords not stored separately — Grab opens to booking screen
+          result?.extractedRoute?.pickupIsCurrentLocation ? null : getDropoffName(result?.extractedRoute?.pickup),
+          destination
+        )
+      : app.scheme();
+
+    // On web — CDG has a universal link that works directly; others copy + open website
     if (Platform.OS === 'web') {
       try { await navigator.clipboard.writeText(destination); } catch {}
-      showAlert(`Opening ${provider}`, `📋 Destination copied!\n\n"${destination}"\n\nBook your ride on the ${provider} website.`, [
+      const isUniversalLink = key === 'comfortdelgro';
+      showAlert(`Opening ${provider}`, `📋 Destination copied!\n\n"${destination}"\n\n${isUniversalLink ? 'Tap Open to launch the CDG Zig app.' : `Book your ride on the ${provider} website.`}`, [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Open Website', onPress: () => window.open(app.webUrl, '_blank') },
+        { text: isUniversalLink ? 'Open App' : 'Open Website', onPress: () => {
+          window.open(isUniversalLink ? schemeUrl : app.webUrl, '_blank');
+          setTimeout(() => {
+            const estimatedFare = result?.cheapest?.provider === provider
+              ? result?.cheapest?.price
+              : result?.fastest?.price;
+            setFeedbackInput('');
+            setFeedbackModal({ visible: true, provider, estimatedFare: estimatedFare || null });
+          }, 8000);
+        }},
       ]);
       return;
     }
@@ -436,36 +463,13 @@ export default function App() {
           setFeedbackModal({ visible: true, provider, estimatedFare: estimatedFare || null });
         };
 
-        // Use anchor click trick — works better than Linking.openURL for custom schemes
-        // on both native and mobile browsers
-        const tryOpen = (url) => {
-          if (Platform.OS === 'web') {
-            const a = document.createElement('a');
-            a.href = url;
-            a.style.display = 'none';
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-          } else {
-            Linking.openURL(url);
-          }
-        };
-
         try {
-          tryOpen(app.scheme);
-          if (Platform.OS === 'web') {
-            // On web: if still on page after 2s the scheme didn't work — open website
-            setTimeout(() => window.open(app.webUrl, '_blank'), 2000);
-          }
+          await Linking.openURL(schemeUrl);
         } catch {
-          if (Platform.OS === 'web') {
-            window.open(app.webUrl, '_blank');
-          } else {
-            Linking.openURL(Platform.OS === 'ios' ? app.iosStore : app.androidStore);
-          }
+          await Linking.openURL(Platform.OS === 'ios' ? app.iosStore : app.androidStore);
         }
 
-        // Feedback prompt always fires after 3s regardless of platform or outcome
+        // Feedback always fires 3s after open attempt
         setTimeout(triggerFeedback, 3000);
       }},
     ]);
