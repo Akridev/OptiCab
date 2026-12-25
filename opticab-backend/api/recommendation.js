@@ -126,10 +126,11 @@ function findIncidentsNearRoute(incidents, lat, lng, radiusKm = 1.0) {
 // OneMap Postal Code Resolution
 // ─────────────────────────────────────────────
 
-async function resolvePostalCode(postalCode) {
+async function resolvePostalCode(postalCode, token) {
   // OneMap Search API resolves Singapore postal codes to addresses + coordinates
   const response = await fetch(
-    `https://www.onemap.gov.sg/api/common/elastic/search?searchVal=${postalCode}&returnGeom=Y&getAddrDetails=Y&pageNum=1`
+    `https://www.onemap.gov.sg/api/common/elastic/search?searchVal=${postalCode}&returnGeom=Y&getAddrDetails=Y&pageNum=1`,
+    { headers: { Authorization: token } }
   );
   const data = await response.json();
   console.log(`[resolvePostalCode] ${postalCode} → status=${response.status} results=${data.results?.length ?? 'none'} raw=${JSON.stringify(data).slice(0, 300)}`);
@@ -276,9 +277,12 @@ export default async function handler(req, res) {
     // ═══ PHASE 1: Guard LLM + Postal Resolution in PARALLEL ═══
     const postalCodes = extractPostalCodes(userPrompt);
 
+    // Fetch OneMap token first — now required for all search API calls
+    const oneMapToken = await getOneMapToken().catch(() => null);
+
     // Resolve all postal codes in parallel
     const postalPromises = postalCodes.map(code =>
-      resolvePostalCode(code).then(resolved => ({ code, resolved }))
+      resolvePostalCode(code, oneMapToken).then(resolved => ({ code, resolved }))
     );
 
     const postalResults = await Promise.all(postalPromises);
@@ -438,7 +442,8 @@ export default async function handler(req, res) {
       try {
         const q = typeof parsedContext.dropoff === 'string' ? parsedContext.dropoff : parsedContext.dropoff?.address || '';
         if (q) {
-          const res = await fetch(`https://www.onemap.gov.sg/api/common/elastic/search?searchVal=${encodeURIComponent(q)}&returnGeom=Y&getAddrDetails=Y&pageNum=1`);
+          const res = await fetch(`https://www.onemap.gov.sg/api/common/elastic/search?searchVal=${encodeURIComponent(q)}&returnGeom=Y&getAddrDetails=Y&pageNum=1`,
+            { headers: { Authorization: oneMapToken || '' } });
           const data = await res.json();
           if (data.results && data.results.length > 0) {
             const top = data.results[0];
