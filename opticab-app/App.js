@@ -428,18 +428,45 @@ export default function App() {
     showAlert(`Opening ${provider}`, `📋 Destination copied!\n\n"${destination}"\n\nPaste it in the "To" field after the app opens.`, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Open', onPress: async () => {
-        try {
-          await Linking.openURL(app.scheme);
-        } catch {
-          await Linking.openURL(Platform.OS === 'ios' ? app.iosStore : app.androidStore);
-        }
-        setTimeout(() => {
+        const triggerFeedback = () => {
           const estimatedFare = result?.cheapest?.provider === provider
             ? result?.cheapest?.price
             : result?.fastest?.price;
           setFeedbackInput('');
           setFeedbackModal({ visible: true, provider, estimatedFare: estimatedFare || null });
-        }, 3000);
+        };
+
+        // Use anchor click trick — works better than Linking.openURL for custom schemes
+        // on both native and mobile browsers
+        const tryOpen = (url) => {
+          if (Platform.OS === 'web') {
+            const a = document.createElement('a');
+            a.href = url;
+            a.style.display = 'none';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+          } else {
+            Linking.openURL(url);
+          }
+        };
+
+        try {
+          tryOpen(app.scheme);
+          if (Platform.OS === 'web') {
+            // On web: if still on page after 2s the scheme didn't work — open website
+            setTimeout(() => window.open(app.webUrl, '_blank'), 2000);
+          }
+        } catch {
+          if (Platform.OS === 'web') {
+            window.open(app.webUrl, '_blank');
+          } else {
+            Linking.openURL(Platform.OS === 'ios' ? app.iosStore : app.androidStore);
+          }
+        }
+
+        // Feedback prompt always fires after 3s regardless of platform or outcome
+        setTimeout(triggerFeedback, 3000);
       }},
     ]);
   };
